@@ -790,10 +790,18 @@ public class MainActivity extends Activity {
         if (player != null) { stopAudio(); return; }
         String asset = String.format(Locale.US, "audio/dictation-%02d.mp3", dictationNumber());
         try {
-            AssetFileDescriptor afd = getAssets().openFd(asset);
+            // الأصل مضغوط داخل APK فلا يُفتح بوصف ملف؛ يُنسخ مرة إلى ذاكرة البرنامج
+            File cached = new File(getCacheDir(),
+                    String.format(Locale.US, "dictation-%02d.mp3", dictationNumber()));
+            if (!cached.isFile() || cached.length() == 0) {
+                java.io.InputStream in = getAssets().open(asset);
+                java.io.FileOutputStream out = new java.io.FileOutputStream(cached);
+                byte[] buf = new byte[16384]; int r;
+                while ((r = in.read(buf)) > 0) out.write(buf, 0, r);
+                out.close(); in.close();
+            }
             MediaPlayer mp = new MediaPlayer();
-            mp.setDataSource(afd.getFileDescriptor(), afd.getStartOffset(), afd.getLength());
-            afd.close();
+            mp.setDataSource(cached.getAbsolutePath());
             if (startPlayer(mp, null, null)) return;
         } catch (Throwable ignored) { }
         speak(fallbackText);
@@ -869,8 +877,8 @@ public class MainActivity extends Activity {
                 if (!dir.exists()) dir.mkdirs();
                 File part = new File(dir, "texts-audio.zip.part");
                 File zip = new File(dir, "texts-audio.zip");
-                UpdateDownloader.Result result = UpdateDownloader.download(
-                        AUDIO_PACK_URL, part, zip, 0, "",
+                UpdateDownloader.Result result = UpdateDownloader.downloadFile(
+                        AUDIO_PACK_URL, part, zip,
                         (d, total) -> uiHandler.post(() -> {
                             int pct = UpdateDownloader.percent(d, total);
                             if (dlPercent != null) dlPercent.setText(pct + "%");

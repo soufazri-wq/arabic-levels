@@ -257,6 +257,16 @@ public final class UpdateDownloader {
                 expectedSize, sha256, listener, cancel, true);
     }
 
+    /** تنزيل ملف محتوى (حزمة صوت النصوص) من مستودع البرنامج نفسه. */
+    public static Result downloadFile(String url, File partFile, File destFile,
+                                      Listener listener, CancelFlag cancel) {
+        if (!isAllowedGithubUrl(url)
+                || !url.startsWith("https://github.com/soufazri-wq/arabic-levels/"))
+            return new Result(Status.INVALID_URL, 0, -1);
+        return download(GITHUB_TRANSPORT, url, partFile, destFile,
+                0, "", listener, cancel, true);
+    }
+
     static Result download(Transport transport, String apkUrl, File partFile,
                            File destFile, long expectedSize, String sha256,
                            Listener listener, CancelFlag cancel) {
