@@ -9,6 +9,8 @@ import android.os.Handler;
 import android.os.Looper;
 import android.widget.ProgressBar;
 import java.io.File;
+import android.media.MediaPlayer;
+import android.content.res.AssetFileDescriptor;
 import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -68,6 +70,7 @@ public class MainActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        stopAudio();
         if (tts != null) { tts.stop(); tts.shutdown(); }
         super.onDestroy();
     }
@@ -126,6 +129,7 @@ public class MainActivity extends Activity {
     }
 
     private void setScreen(LinearLayout content, View bottomBar) {
+        stopAudio();
         LinearLayout root = column();
         root.setBackgroundColor(BG);
         ScrollView sv = new ScrollView(this);
@@ -298,6 +302,20 @@ public class MainActivity extends Activity {
         TextView sub = tv(lv.sub, 19, MUTED, false);
         sub.setGravity(Gravity.CENTER);
         c.addView(sub);
+        if (!audioPackReady()) {
+            Button dlAudio = bigButton("تَنْزِيلُ صَوْتِ جُودٍ لِلنُّصُوصِ (مَرَّةً وَاحِدَةً)", GOLD, Color.WHITE);
+            dlAudio.setTextSize(19);
+            dlAudio.setOnClickListener(v -> downloadAudioPack(null));
+            c.addView(dlAudio, lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 12));
+            TextView dlNote = tv("حَجْمُ الْحُزْمَةِ نَحْوُ 9 مِيغَابَايْتَ، وَبَعْدَ تَنْزِيلِهَا يَعْمَلُ الِاسْتِمَاعُ دُونَ إِنْتَرْنِتٍ.",
+                    16, MUTED, false);
+            dlNote.setGravity(Gravity.CENTER);
+            c.addView(dlNote, lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 6));
+        } else {
+            TextView ready = tv("صَوْتُ جُودٍ جَاهِزٌ لِلنُّصُوصِ دُونَ إِنْتَرْنِتٍ ✓", 17, GREEN, true);
+            ready.setGravity(Gravity.CENTER);
+            c.addView(ready, lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 10));
+        }
 
         for (int j = 0; j < lv.lessons.length; j++) {
             final int si = j;
@@ -435,7 +453,7 @@ public class MainActivity extends Activity {
 
         if (q.dict != null) {
             Button listen = bigButton("اِسْتَمِعْ إِلَى الْجُمْلَةِ", GOLD, Color.WHITE);
-            listen.setOnClickListener(v -> speak(q.dict));
+            listen.setOnClickListener(v -> playDictation(q.dict));
             c.addView(listen, lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 14));
 
             EditText input = new EditText(this);
@@ -693,7 +711,7 @@ public class MainActivity extends Activity {
         });
         Button listen = bigButton("اِسْتَمِعْ إِلَى النَّصِّ", GOLD, Color.WHITE);
         listen.setTextSize(18); listen.setMinHeight(dp(54));
-        listen.setOnClickListener(v -> speak(t[0] + ". " + t[2]));
+        listen.setOnClickListener(v -> playTextAudio(ti, listen));
         tools.addView(bigger, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         LinearLayout.LayoutParams mid = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         mid.setMarginStart(dp(8)); mid.setMarginEnd(dp(8));
@@ -732,6 +750,172 @@ public class MainActivity extends Activity {
         bar.setPadding(dp(16), dp(8), dp(16), dp(14));
         bar.addView(nav);
         setScreen(c, bar);
+    }
+
+    // ---------- صوت جود (1.4): جمل الإملاء داخل البرنامج، وحزمة النصوص تُنزَّل مرة واحدة ----------
+    private static final String AUDIO_PACK_URL =
+            "https://github.com/soufazri-wq/arabic-levels/releases/latest/download/texts-audio.zip";
+    private MediaPlayer player;
+    private Button playingBtn;
+    private String playingLabel;
+
+    private void stopAudio() {
+        if (player != null) {
+            try { player.stop(); } catch (Throwable ignored) { }
+            player.release(); player = null;
+        }
+        if (playingBtn != null && playingLabel != null) playingBtn.setText(playingLabel);
+        playingBtn = null; playingLabel = null;
+        if (tts != null) tts.stop();
+    }
+
+    private boolean startPlayer(MediaPlayer mp, Button btn, String idleLabel) {
+        stopAudio();
+        player = mp;
+        playingBtn = btn; playingLabel = idleLabel;
+        if (btn != null) btn.setText("إِيقَافُ الصَّوْتِ");
+        mp.setOnCompletionListener(m -> stopAudio());
+        mp.setOnErrorListener((m, what, extra) -> { stopAudio(); return true; });
+        try { mp.prepare(); mp.start(); return true; }
+        catch (Throwable t) { stopAudio(); return false; }
+    }
+
+    private int dictationNumber() {
+        int n = lessonIdx + 1;
+        for (int i = 0; i < levelIdx; i++) n += Content.LEVELS[i].lessons.length;
+        return n;
+    }
+
+    private void playDictation(String fallbackText) {
+        if (player != null) { stopAudio(); return; }
+        String asset = String.format(Locale.US, "audio/dictation-%02d.mp3", dictationNumber());
+        try {
+            AssetFileDescriptor afd = getAssets().openFd(asset);
+            MediaPlayer mp = new MediaPlayer();
+            mp.setDataSource(afd.getFileDescriptor(), afd.getStartOffset(), afd.getLength());
+            afd.close();
+            if (startPlayer(mp, null, null)) return;
+        } catch (Throwable ignored) { }
+        speak(fallbackText);
+    }
+
+    private File audioDir() { return new File(getFilesDir(), "audio-texts"); }
+
+    private boolean audioPackReady() {
+        File dir = audioDir();
+        return new File(dir, "text-01.mp3").isFile()
+                && new File(dir, "text-50.mp3").isFile();
+    }
+
+    private void playTextAudio(int ti, Button btn) {
+        if (player != null) { stopAudio(); return; }
+        File f = new File(audioDir(), String.format(Locale.US, "text-%02d.mp3", ti + 1));
+        if (!f.isFile()) { downloadAudioPack(() -> playTextAudio(ti, btn)); return; }
+        try {
+            MediaPlayer mp = new MediaPlayer();
+            mp.setDataSource(f.getAbsolutePath());
+            if (!startPlayer(mp, btn, "اِسْتَمِعْ إِلَى النَّصِّ"))
+                Toast.makeText(this, "تَعَذَّرَ تَشْغِيلُ الصَّوْتِ", Toast.LENGTH_LONG).show();
+        } catch (Throwable t) {
+            Toast.makeText(this, "تَعَذَّرَ تَشْغِيلُ الصَّوْتِ", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void downloadAudioPack(final Runnable after) {
+        if (dlDialog != null && dlDialog.isShowing()) return;
+        LinearLayout c = column();
+        c.setBackground(round(CARD, GOLD, 22));
+        c.setPadding(dp(20), dp(16), dp(20), dp(16));
+        TextView t = tv("جَارٍ تَنْزِيلُ صَوْتِ جُودٍ لِلنُّصُوصِ", 22, 0xFF8A5A00, true);
+        t.setGravity(Gravity.CENTER);
+        c.addView(t);
+        dlPercent = tv("0%", 38, GOLD, true);
+        dlPercent.setGravity(Gravity.CENTER);
+        c.addView(dlPercent, lp(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 6));
+        dlBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        dlBar.setMax(1000); dlBar.setProgress(0);
+        c.addView(dlBar, lp(ViewGroup.LayoutParams.MATCH_PARENT, dp(14), 8));
+        dlSize = tv("", 17, MUTED, false);
+        dlSize.setGravity(Gravity.CENTER);
+        c.addView(dlSize, lp(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 8));
+        TextView note = tv("مَرَّةً وَاحِدَةً فَقَطْ، وَبَعْدَهَا يَعْمَلُ الِاسْتِمَاعُ دُونَ إِنْتَرْنِتٍ.",
+                16, MUTED, false);
+        note.setGravity(Gravity.CENTER);
+        c.addView(note, lp(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 6));
+        Button stop = bigButton("إِيقَافُ التَّنْزِيلِ", 0xFFE9DFC8, INK);
+        dlCancel = new UpdateDownloader.CancelFlag();
+        final UpdateDownloader.CancelFlag cancel = dlCancel;
+        stop.setOnClickListener(x -> cancel.cancel());
+        c.addView(stop, lp(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 14));
+        dlDialog = new AlertDialog.Builder(this).setView(c).create();
+        dlDialog.setCancelable(false);
+        dlDialog.setCanceledOnTouchOutside(false);
+        dlDialog.show();
+        if (dlDialog.getWindow() != null) {
+            dlDialog.getWindow().setBackgroundDrawable(
+                    new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+            dlDialog.getWindow().setLayout(
+                    (int) (getResources().getDisplayMetrics().widthPixels * 0.9f),
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+        new Thread(() -> {
+            boolean ok = false;
+            try {
+                File dir = audioDir();
+                if (!dir.exists()) dir.mkdirs();
+                File part = new File(dir, "texts-audio.zip.part");
+                File zip = new File(dir, "texts-audio.zip");
+                UpdateDownloader.Result result = UpdateDownloader.download(
+                        AUDIO_PACK_URL, part, zip, 0, "",
+                        (d, total) -> uiHandler.post(() -> {
+                            int pct = UpdateDownloader.percent(d, total);
+                            if (dlPercent != null) dlPercent.setText(pct + "%");
+                            if (dlBar != null) dlBar.setProgress(pct * 10);
+                            if (dlSize != null)
+                                dlSize.setText(UpdateDownloader.formatProgress(d, total));
+                        }), cancel);
+                if (result.ok()) {
+                    java.util.zip.ZipInputStream zin = new java.util.zip.ZipInputStream(
+                            new java.io.FileInputStream(zip));
+                    java.util.zip.ZipEntry e;
+                    byte[] buf = new byte[16384];
+                    int count = 0;
+                    while ((e = zin.getNextEntry()) != null) {
+                        String name = new File(e.getName()).getName();
+                        if (!name.matches("text-\\d{2}\\.mp3")) continue;
+                        java.io.FileOutputStream out = new java.io.FileOutputStream(
+                                new File(dir, name));
+                        int r;
+                        while ((r = zin.read(buf)) > 0) out.write(buf, 0, r);
+                        out.close(); count++;
+                    }
+                    zin.close();
+                    zip.delete();
+                    ok = count == Texts.TEXTS.length && audioPackReady();
+                }
+            } catch (Throwable ignored) { }
+            final boolean done = ok;
+            uiHandler.post(() -> {
+                if (dlDialog != null) dlDialog.dismiss();
+                if (isFinishing() || isDestroyed()) return;
+                if (done) {
+                    Toast.makeText(this, "تَمَّ تَنْزِيلُ صَوْتِ جُودٍ، اِسْتَمِعْ الْآنَ دُونَ إِنْتَرْنِتٍ",
+                            Toast.LENGTH_LONG).show();
+                    if (screen == 5) showTextsList();
+                    if (after != null) after.run();
+                } else if (cancel.isCancelled()) {
+                    Toast.makeText(this, "أُوقِفَ التَّنْزِيلُ، وَسَيُسْتَأْنَفُ مِنْ حَيْثُ تَوَقَّفَ إِنْ حَاوَلْتَ مَرَّةً أُخْرَى",
+                            Toast.LENGTH_LONG).show();
+                } else {
+                    Toast.makeText(this, "تَعَذَّرَ تَنْزِيلُ الصَّوْتِ؛ تَحَقَّقْ مِنَ الْإِنْتَرْنِتِ وَحَاوِلْ مَرَّةً أُخْرَى",
+                            Toast.LENGTH_LONG).show();
+                }
+            });
+        }).start();
     }
 
     // ---------- التحديث من الداخل (1.3): فحص update.json عند كل فتح ----------
