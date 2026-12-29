@@ -1,0 +1,7 @@
+build/
+dist/
+backup-1.1/
+*.apk
+*.zip
+vocalize_*.txt
+texts_part*_v.txt
